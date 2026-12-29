@@ -37,6 +37,11 @@
 #include "mergesort.h"
 #include "prio-queue.h"
 #include "promisor-remote.h"
+#ifdef __EMSCRIPTEN__
+#include "compat/wasm.h"
+#define start_async(demux) wasm_start_demux(demux, "fetch-pack")
+#define finish_async(demux) wasm_finish_demux(demux)
+#endif
 
 static int transfer_unpack_limit = -1;
 static int fetch_unpack_limit = -1;

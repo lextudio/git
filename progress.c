@@ -20,6 +20,9 @@
 #include "trace2.h"
 #include "utf8.h"
 #include "parse.h"
+#ifdef __EMSCRIPTEN__
+#include "compat/wasm.h"
+#endif
 
 #define TP_IDX_MAX      8
 
@@ -114,7 +117,11 @@ static void display(struct progress *progress, uint64_t n, const char *done)
 	const char *tp;
 	struct strbuf *counters_sb = &progress->counters_sb;
 	int show_update = 0;
+#ifdef __EMSCRIPTEN__
+	int update = progress_update || wasm_has_second_passed();
+#else
 	int update = !!progress_update;
+#endif
 	int last_count_len = counters_sb->len;
 
 	progress_update = 0;

@@ -10,6 +10,9 @@
 #include "symlinks.h"
 #include "thread-utils.h"
 #include "strbuf.h"
+#ifdef __EMSCRIPTEN__
+#include "compat/wasm.h"
+#endif
 #include "string-list.h"
 #include "trace.h"
 #include "trace2.h"
@@ -745,7 +748,32 @@ fail_pipe:
 	if (cmd->odb_to_close)
 		odb_close(cmd->odb_to_close);
 
-#ifndef GIT_WINDOWS_NATIVE
+#ifdef __EMSCRIPTEN__
+{
+	struct strvec argv = STRVEC_INIT;
+	char **childenv;
+	int fhin = cmd->no_stdin ? -1 : need_in ? fdin[0] : cmd->in;
+	int fherr = cmd->no_stderr ? -1 : need_err ? fderr[1] : cmd->err > 1 ? cmd->err : 2;
+	int fhout = cmd->no_stdout ? -1 : cmd->stdout_to_stderr ? fherr : need_out ? fdout[1] : cmd->out > 1 ? cmd->out : 1;
+
+	if (cmd->git_cmd)
+		strvec_push(&argv, "git");
+	else if (cmd->use_shell && strpbrk(cmd->args.v[0], "|&;<>()$`\\\"' \t\n*?[#~=%"))
+		strvec_pushl(&argv, "sh", "-c", NULL); /* As prepare_shell_cmd(). It is not there. */
+	strvec_pushv(&argv, cmd->args.v);
+	childenv = prep_childenv(cmd->env.v);
+	/* From run_processes_parallel(): nothing runs beside it here, so there is no need to collect what it says. */
+	if (need_err && cmd->stdout_to_stderr)
+		fherr = fhout = 2;
+	/* What reads a pipe is started when all of its input is there. */
+	cmd->pid = wasm_spawn(argv.v, (const char **)childenv, cmd->dir, fhin, fhout, fherr, need_in);
+	failed_errno = errno;
+	if (cmd->pid < 0 && (!cmd->silent_exec_failure || errno != ENOENT))
+		error_errno("cannot run %s", argv.v[0]);
+	strvec_clear(&argv);
+	free(childenv);
+}
+#elif !defined(GIT_WINDOWS_NATIVE)
 {
 	int notify_pipe[2];
 	int null_fd = -1;
@@ -1206,6 +1234,10 @@ int start_async(struct async *async)
 	/* Flush stdio before fork() to avoid cloning buffers */
 	fflush(NULL);
 
+#ifdef __EMSCRIPTEN__
+	/* Here and now: what it writes goes to a file. */
+	async->pid = !!async->proc(proc_in, proc_out, async->data);
+#else
 	async->pid = fork();
 	if (async->pid < 0) {
 		error_errno("fork (async) failed");
@@ -1222,6 +1254,7 @@ int start_async(struct async *async)
 	}
 
 	mark_child_for_cleanup(async->pid, NULL);
+#endif
 
 	if (need_in)
 		close(fdin[0]);
@@ -1277,7 +1310,9 @@ error:
 
 int finish_async(struct async *async)
 {
-#ifdef NO_PTHREADS
+#ifdef __EMSCRIPTEN__
+	return async->pid;
+#elif defined(NO_PTHREADS)
 	int ret = wait_or_whine(async->pid, "child process", 0);
 
 	invalidate_lstat_cache();
@@ -1444,6 +1479,24 @@ int pipe_command(struct child_process *cmd,
 	if (start_command(cmd) < 0)
 		return -1;
 
+#ifdef __EMSCRIPTEN__
+	if (in) {
+		int bad = write_in_full(cmd->in, in, in_len) < 0;
+		close(cmd->in);
+		if (bad)
+			return -1;
+	}
+	wasm_run_pending(cmd->pid);
+	if (out) {
+		strbuf_read(out, cmd->out, out_hint);
+		close(cmd->out);
+	}
+	if (err) {
+		strbuf_read(err, cmd->err, err_hint);
+		close(cmd->err);
+	}
+	return finish_command(cmd);
+#endif
 	if (in) {
 		if (enable_pipe_nonblock(cmd->in) < 0) {
 			error_errno("unable to make pipe non-blocking");

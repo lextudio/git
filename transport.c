@@ -965,6 +965,9 @@ static int git_transport_push(struct transport *transport, struct ref *remote_re
 	args.porcelain = !!(flags & TRANSPORT_PUSH_PORCELAIN);
 	args.atomic = !!(flags & TRANSPORT_PUSH_ATOMIC);
 	args.push_options = transport->push_options;
+#ifdef __EMSCRIPTEN__
+	args.stateless_rpc = transport->stateless_rpc;
+#endif
 	args.url = transport->url;
 	args.negotiation_include = &transport->remote->negotiation_include;
 	args.negotiation_restrict = &transport->remote->negotiation_restrict;
@@ -1270,6 +1273,9 @@ struct transport *transport_get(struct remote *remote, const char *url)
 		|| starts_with(url, "file://")
 		|| starts_with(url, "git://")
 		|| starts_with(url, "ssh://")
+#ifdef __EMSCRIPTEN__
+		|| starts_with(url, "https://")
+#endif
 		|| starts_with(url, "git+ssh://") /* deprecated - do not use */
 		|| starts_with(url, "ssh+git://") /* deprecated - do not use */
 		) {
@@ -1286,6 +1292,9 @@ struct transport *transport_get(struct remote *remote, const char *url)
 
 		data->conn = NULL;
 		data->finished_handshake = 0;
+#ifdef __EMSCRIPTEN__
+		ret->stateless_rpc = starts_with(url, "https://");
+#endif
 	} else {
 		/* Unknown protocol in URL. Pass to external handler. */
 		int len = external_specification_len(url);

@@ -19,6 +19,11 @@
 #include "parse-options.h"
 #include "trace2.h"
 #include "write-or-die.h"
+#ifdef __EMSCRIPTEN__
+#include "compat/wasm.h"
+#define start_async(demux) wasm_start_demux(demux, "send-pack")
+#define finish_async(demux) wasm_finish_demux(demux)
+#endif
 
 int option_parse_push_signed(const struct option *opt,
 			     const char *arg, int unset)

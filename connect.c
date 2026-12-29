@@ -23,6 +23,9 @@
 #include "alias.h"
 #include "bundle-uri.h"
 #include "promisor-remote.h"
+#ifdef __EMSCRIPTEN__
+#include "compat/wasm.h"
+#endif
 
 static char *server_capabilities_v1;
 static struct strvec server_capabilities_v2 = STRVEC_INIT;
@@ -1472,6 +1475,14 @@ struct child_process *git_connect(int fd[2], const char *url,
 	 */
 	if (version == protocol_v2 && service != GIT_CONNECT_UPLOAD_PACK)
 		version = protocol_v0;
+
+#ifdef __EMSCRIPTEN__
+	if (starts_with(url, "https://")) {
+		transport_check_allowed("https");
+		wasm_connect(fd, url, service == GIT_CONNECT_RECEIVE_PACK ? "git-receive-pack" : "git-upload-pack", version == protocol_v2);
+		return &no_fork;
+	}
+#endif
 
 	/* Without this we cannot rely on waitpid() to tell
 	 * what happened to our children.

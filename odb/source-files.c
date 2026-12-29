@@ -24,6 +24,9 @@
 #include "strvec.h"
 #include "tree.h"
 #include "write-or-die.h"
+#ifdef __EMSCRIPTEN__
+#include "compat/wasm.h"
+#endif
 
 struct odb_files_dir *odb_files_dir_new(struct object_database *odb,
 					const char *path, bool local)
@@ -1222,6 +1225,9 @@ static int odb_source_files_generate_pack(struct odb_source *source UNUSED,
 		return -1;
 	}
 	fclose(in);
+#ifdef __EMSCRIPTEN__
+	wasm_run_pending(cp->pid);
+#endif
 
 	generator->base.out = opts->pack_fd < 0 ? cp->out : -1;
 	generator->base.err = opts->progress_fd < 0 ? cp->err : -1;

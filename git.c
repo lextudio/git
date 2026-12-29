@@ -18,6 +18,10 @@
 #include "trace.h"
 #include "trace2.h"
 
+#ifdef __EMSCRIPTEN__
+int cmd_submodule(int argc, const char **argv, const char *prefix, struct repository *repo);
+#endif
+
 #define RUN_SETUP		(1<<0)
 #define RUN_SETUP_GENTLY	(1<<1)
 #define USE_PAGER		(1<<2)
@@ -663,6 +667,9 @@ static struct cmd_struct commands[] = {
 	{ "stash", cmd_stash, RUN_SETUP | NEED_WORK_TREE },
 	{ "status", cmd_status, RUN_SETUP | NEED_WORK_TREE },
 	{ "stripspace", cmd_stripspace },
+#ifdef __EMSCRIPTEN__
+	{ "submodule", cmd_submodule, RUN_SETUP | NEED_WORK_TREE },
+#endif
 	{ "submodule--helper", cmd_submodule__helper, RUN_SETUP },
 	{ "switch", cmd_switch, RUN_SETUP | NEED_WORK_TREE },
 	{ "symbolic-ref", cmd_symbolic_ref, RUN_SETUP },
