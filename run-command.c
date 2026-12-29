@@ -410,6 +410,55 @@ static void child_err_spew(struct child_process *cmd, struct child_err *cerr)
 	set_error_routine(old_errfn);
 }
 
+#ifdef __ANDROID__
+/*
+ * An application on Android may not execute files that it wrote, such as
+ * hooks, but the system's shell may read them. Only for scripts that are
+ * executable and meant for a shell. Runs between fork and exec, so it uses
+ * only async-signal-safe functions; keeps errno.
+ */
+static int is_shell_script(const char *path)
+{
+	static const char *const shells[] = { "sh", "bash", "dash", "ksh" };
+	int saved_errno = errno, result = 0;
+	char line[128];
+	ssize_t size = -1;
+	int fd = access(path, X_OK) ? -1 : open(path, O_RDONLY | O_CLOEXEC);
+
+	if (fd >= 0) {
+		size = read(fd, line, sizeof(line) - 1);
+		close(fd);
+	}
+	if (size > 2 && line[0] == '#' && line[1] == '!') {
+		const char *p = line + 2;
+
+		line[size] = '\0';
+		/* The interpreter's name, or the one that "env" looks for. */
+		for (int word = 0; word < 2; word++) {
+			const char *name;
+			size_t len;
+
+			p += strspn(p, " \t");
+			len = strcspn(p, " \t\r\n");
+			for (name = p + len; name > p && name[-1] != '/'; name--)
+				; /* the last part of the path */
+			len -= name - p;
+			for (size_t i = 0; i < ARRAY_SIZE(shells); i++)
+				if (strlen(shells[i]) == len &&
+				    !memcmp(name, shells[i], len))
+					result = 1;
+			if (result || len != 3 || memcmp(name, "env", 3))
+				break;
+			p = name + len;
+		}
+	}
+	errno = saved_errno;
+	return result;
+}
+#else
+#define is_shell_script(path) 0
+#endif
+
 static int prepare_cmd(struct strvec *out, const struct child_process *cmd)
 {
 	if (!cmd->args.v[0])
@@ -531,8 +580,10 @@ static void atfork_prepare(struct atfork_state *as)
 #else
 	CHECK_BUG(pthread_sigmask(SIG_SETMASK, &all, &as->old),
 		"blocking all signals");
+#ifndef __ANDROID__ /* has no cancellation */
 	CHECK_BUG(pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &as->cs),
 		"disabling cancellation");
+#endif
 #endif
 }
 
@@ -542,8 +593,10 @@ static void atfork_parent(struct atfork_state *as)
 	if (sigprocmask(SIG_SETMASK, &as->old, NULL))
 		die_errno("sigprocmask");
 #else
+#ifndef __ANDROID__ /* has no cancellation */
 	CHECK_BUG(pthread_setcancelstate(as->cs, NULL),
 		"re-enabling cancellation");
+#endif
 	CHECK_BUG(pthread_sigmask(SIG_SETMASK, &as->old, NULL),
 		"restoring signal mask");
 #endif
@@ -895,7 +948,8 @@ fail_pipe:
 		 */
 		execve(argv.v[1], (char *const *) argv.v + 1,
 		       (char *const *) childenv);
-		if (errno == ENOEXEC)
+		if (errno == ENOEXEC ||
+		    (errno == EACCES && is_shell_script(argv.v[1])))
 			execve(argv.v[0], (char *const *) argv.v,
 			       (char *const *) childenv);
 
